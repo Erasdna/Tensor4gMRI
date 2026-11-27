@@ -9,6 +9,7 @@
 # The group variable is the first variable that varies within the
 # group (Group for all, M and F; Sex for REF and iNPH), the others are box-plotted too.
 # 02_decompose.sh starts it for each fit (PLOT=yes); run it on its own to redraw.
+# SCALE=no (settings.sh): the fits without scaling, from and into the ..._no_scaling folders.
 # Requires: 02_decompose.sh (decompose/cp/rank_<r>_<group>/cp_rank_<r>/model.h5),
 #           00_find_files.sh (the reference segmentation and T1w).
 # Usage: bash code/pipeline/04_plot_decomp.sh "<groups>" ["<ranks>"]
@@ -43,7 +44,7 @@ for group in $1; do
         # shellcheck disable=SC2206  # one word per format
         cmd=(gmri plot decomposition --model "$(model_dir "$group" "$rank")/cp_rank_$rank"
             --subject-info "$SUBJECT_INFO" --group-variable "$group_variable"
-            --output-dir "$RESULTS_DIR/plots/decomposition/cp/rank_${rank}_$group"
+            --output-dir "$(plot_dir "$group" "$rank")"
             --segmentation "$REFERENCE_SEGMENTATION"
             --alpha "$ALPHA" --outlier-alpha "$OUTLIER_ALPHA" --page-width "$PAGE_WIDTH"
             --formats $FORMATS --dpi "$DPI")
@@ -56,6 +57,6 @@ for group in $1; do
         run_or_submit "$(job_name component_table "$group" "$rank")" --sbatch TABLE_JOB \
             python code/analysis/component_table.py \
             --model "$(model_dir "$group" "$rank")/cp_rank_$rank" \
-            --output "$RESULTS_DIR/plots/decomposition/cp/rank_${rank}_$group/figures/decomposition/cp_rank_${rank}__components.tex"
+            --output "$(plot_dir "$group" "$rank")/figures/decomposition/cp_rank_${rank}__components.tex"
     done
 done

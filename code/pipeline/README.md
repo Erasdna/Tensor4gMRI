@@ -49,7 +49,7 @@ variable that varies is used where a group variable is needed (`code/tensor4gmri
 | `02_decompose.sh "<groups>" ["<ranks>"]` | CP fit of each group and rank with random restarts: the best restart and the restarts' reproducibility, in `decompose/cp/rank_<r>_<group>/`. Starts 04 for each fit once it is collected (`PLOT=no`: not). | 00, 01 |
 | `03_replicability.sh "<groups>" ["<ranks>"]` | Half-half replicability: fits of random halves of each group's subjects, the factor match score per split and rank, and its plot against rank. | 00, 01 |
 | `04_plot_decomp.sh "<groups>" ["<ranks>"]` | `gmri plot decomposition`: mode grid, subject mode, time mode, spatial maps on `REFERENCE_SUBJECT`, outliers, and the subject and time coefficients as csv. A small job also writes `cp_rank_<r>__components.tex`, the LaTeX `tabular` of each component's weight and share of the data's sum of squares, their sum and the model fit (1 − relative squared error), all read from `model.h5` (`code/analysis/component_table.py`); no caption, names blank, to `\input` in a `table`. | 02 |
-| `05_subject_stats.sh "<groups>" ["<ranks>"]` | `gmri stats`: covariate-adjusted tests of the subject coefficients (primary variables, and Height, Weight and the brain volumes of 01 adjusted for them), then their figures and a LaTeX table of the variables per group (`code/plot_stats`); that job prints the tests and the pairs of components with p_perm < 0.05 (effect with 95% CI, p_perm, p_fdr) at the end of its output. See gMRI's `docs/subject-statistics.md`. With `COMPONENT_CORRELATIONS=yes` (default, rank ≥ 2) also a job of its own for the correlations between components: per pair, the partial r adjusted for the primary variables with 95% CI, permutation p and FDR over the pairs (gmri's own test, `gMRItensor.subject_statistics.clinical_effects`), and the unadjusted r, in `__subject_stats_components.csv`, drawn as a lower-triangle heatmap. | 02 |
+| `05_subject_stats.sh "<groups>" ["<ranks>"]` | `gmri stats`: covariate-adjusted tests of the subject coefficients (primary variables, and Height, Weight and the brain volumes of 01 adjusted for them), then their figures and a LaTeX table of the variables per group (`code/plot_stats`), and per primary and clinical variable and component one slide-sized figure in the fit's `figures/separate_panels/` (a numerical one against the coefficient, both adjusted for the other primary variables; a categorical one as boxes of the coefficient without their fitted effects, with a bracket of its p_perm); that job prints the tests and the pairs of components with p_perm < 0.05 (effect with 95% CI, p_perm, p_fdr) at the end of its output. See gMRI's `docs/subject-statistics.md`. With `COMPONENT_CORRELATIONS=yes` (default, rank ≥ 2) also a job of its own for the correlations between components: per pair, the partial r adjusted for the primary variables with 95% CI, permutation p and FDR over the pairs (gmri's own test, `gMRItensor.subject_statistics.clinical_effects`), and the unadjusted r, in `__subject_stats_components.csv`, drawn as a lower-triangle heatmap and, for slides, as one figure per pair in the fit's `figures/separate_panels/` (both components adjusted for the primary variables, the line's R and p_perm in its legend). | 02 |
 
 `<groups>` and `<ranks>` are quoted, space-separated lists; every group and rank is its own fit.
 Without `<ranks>`, `RANKS` of `settings.sh` (`2 3 4 5 6`) is used.
@@ -59,7 +59,7 @@ Without `<ranks>`, `RANKS` of `settings.sh` (`2 3 4 5 6`) is used.
 - **Per stage.** Each script starts with one variable per option of the command it runs, with a
   comment and its default, then the sbatch options of its jobs. Override any of them for one run
   from the environment, e.g. `RESTARTS=100 bash code/pipeline/02_decompose.sh REF 4`.
-- **Shared.** `settings.sh`: `RANKS`, `MIN_VOXELS`, the spatial maps (`REFERENCE_SUBJECT`,
+- **Shared.** `settings.sh`: `RANKS`, `SCALE`, `MIN_VOXELS`, the spatial maps (`REFERENCE_SUBJECT`,
   `REFERENCE_BACKGROUND`, `SLICES`), the SLURM array settings (`TASKS_PER_JOB`, `ARRAY_LIMIT`,
   `MAX_ARRAY_SIZE`) and local runs (`LOCAL_PROCS`, `RUN_LOCALLY`).
 - **Spatial maps.** Drawn on `REFERENCE_SEGMENTATION` over `REFERENCE_BACKGROUND` at `SLICES`.
@@ -68,6 +68,13 @@ Without `<ranks>`, `RANKS` of `settings.sh` (`2 3 4 5 6`) is used.
   00. A segmentation without a background is drawn on its own mask. `SLICES` (`"I J K"`) is gmri's
   `--slices`: voxel indices of the background reoriented to RAS (nibabel's
   `as_closest_canonical`; the mode grid shows I). Empty: the centre of mass.
+- **Scaling (02–05).** `SCALE=yes` (default): the CP fits of 02 and 03 divide each ROI by its SD
+  over all subjects and time points before fitting (gmri's default). `SCALE=no`: they fit the
+  signal as it is (`gmri --no-scale`), and those fits and everything drawn from them go in
+  folders of their own, `_no_scaling` after the group (`decompose/cp/rank_<r>_<group>_no_scaling/`,
+  `replicability/<group>_no_scaling/`, and the same under `plots/`), next to the scaled ones; the
+  files inside keep their names, and the SLURM job names get the same suffix. Set it for 04 and
+  05 too, to plot and test those fits: `SCALE=no bash code/pipeline/05_subject_stats.sh all 4`.
 - **Cleaning (01).** `MIN_VOXELS` (default 100) is the smallest ROI, in voxels of a subject's own
   segmentation, that is used. 01 removes the rows of smaller ones (every time point), then the
   rows with NaN values (that scan only), then every label that some subject then has no row of,
@@ -114,8 +121,14 @@ $RESULTS_DIR/                              ($BASE_DATA_FOLDER/tensor)
   replicability/<group>/                   replicability.csv, plan.json, excluded_subjects.csv, restarts/
   plots/decomposition/cp/rank_<r>_<group>/ figures/decomposition/cp_rank_<r>__*.{pdf,png,csv,tex} (04),
                                            statistics/cp_rank_<r>__subject_stats_*.{csv,pdf,png,tex} (05,
-                                           incl. __subject_stats_components.{csv,pdf,png})
+                                           incl. __subject_stats_components.{csv,pdf,png}),
+                                           figures/separate_panels/cp_rank_<r>__{components_c<a>_c<b>,
+                                           primary_<variable>_c<k>,clinical_<variable>_c<k>}.{pdf,png}
+                                           (05: one slide-sized figure each)
   plots/replicability/<group>/             fms_by_rank.{pdf,png}, fms_summary.csv
+  decompose/cp/rank_<r>_<group>_no_scaling/, replicability/<group>_no_scaling/,
+  plots/{decomposition/cp/rank_<r>_<group>,replicability/<group>}_no_scaling/
+                                           the same, of the fits with SCALE=no (Options)
 ```
 
 ## Run everything
@@ -126,6 +139,14 @@ bash code/pipeline/01_preprocessing.sh                          # wait for the j
 bash code/pipeline/02_decompose.sh "all REF iNPH M F"            # also plots each fit (04)
 bash code/pipeline/03_replicability.sh "all REF iNPH M F"
 bash code/pipeline/05_subject_stats.sh "all REF iNPH M F" "3 4"  # once 02's fits are done
+```
+
+The same without scaling the ROIs, into the `_no_scaling` folders (Options):
+
+```bash
+SCALE=no bash code/pipeline/02_decompose.sh "all REF iNPH M F"
+SCALE=no bash code/pipeline/03_replicability.sh "all REF iNPH M F"
+SCALE=no bash code/pipeline/05_subject_stats.sh "all REF iNPH M F" "3 4"
 ```
 
 ## Tests

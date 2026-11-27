@@ -16,6 +16,7 @@
 # The categorical primary variables are those that vary within the group (Group and Sex for all,
 # Sex for REF and iNPH, Group for M and F) unless PRIMARY_CATEGORICAL is set; the first is the
 # group variable of the figures. See gMRI's docs/subject-statistics.md for the columns.
+# SCALE=no (settings.sh): the fits without scaling, from and into the ..._no_scaling folders.
 # Requires: 02_decompose.sh (decompose/cp/rank_<r>_<group>/cp_rank_<r>/model.h5).
 # Usage: bash code/pipeline/05_subject_stats.sh "<groups>" ["<ranks>"]
 #   groups: all REF iNPH M F
@@ -35,7 +36,7 @@ PRIMARY_NUMERICAL=${PRIMARY_NUMERICAL-"Age[years,Age]"}   # --primary-numerical
 CLINICAL_CATEGORICAL=${CLINICAL_CATEGORICAL:-}            # --clinical-categorical
 # The brain volumes come from 01_preprocessing.sh (code/preprocessing/subject_volumes.py).
 CLINICAL_NUMERICAL=${CLINICAL_NUMERICAL-"
-    Height Weight
+    Height Weight BMI
     ventricles_volume_fraction sas_volume_fraction parenchyma_volume_fraction
     cortical_grey_matter_volume_fraction
     ventricles_volume_ml sas_volume_ml parenchyma_volume_ml cortical_grey_matter_volume_ml
@@ -57,7 +58,7 @@ ALPHA=${ALPHA:-0.05}                     # --alpha: FDR level of the significant
 # be unnamed (statistics/). Set as an environment variable, CLINICAL_CATEGORIES is one set.
 if [ -z "${CLINICAL_CATEGORIES+set}" ]; then
 CLINICAL_CATEGORIES=(
-    'Anthropometrics=Height[cm],Weight[kg];
+    'Anthropometrics=Height[cm],Weight[kg],BMI[kg/m^2];
     Volume (as a fraction of total intracranial volume)=ventricles_volume_fraction[,Ventricles],sas_volume_fraction[,SAS],
         parenchyma_volume_fraction[,Parenchyma],cortical_grey_matter_volume_fraction[,Cortical GM];
     Volume (mL)=ventricles_volume_ml[mL,Ventricles],sas_volume_ml[mL,SAS],
@@ -294,7 +295,7 @@ subject_stats() {
     for rank in $RANKS; do
         DEPENDENCY=$after
         model="$(model_dir "$group" "$rank")/cp_rank_$rank"
-        output="$RESULTS_DIR/plots/decomposition/cp/rank_${rank}_$group"
+        output=$(plot_dir "$group" "$rank")
         waits=()
         if [ "$PLOTS_ONLY" = "no" ]; then
             local cmd=(gmri stats --model "$model" --subject-info "$SUBJECT_INFO"

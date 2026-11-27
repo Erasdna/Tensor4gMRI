@@ -28,6 +28,7 @@ from matplotlib.patches import Patch, Rectangle
 from matplotlib.text import Text
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 from scipy.stats import linregress
+from statannotations.Annotator import Annotator
 
 from plot_stats.data import (
     InteractionBlock,
@@ -164,7 +165,10 @@ def _dots(
     y: np.ndarray,
     colors: np.ndarray,
     markers: np.ndarray,
+    scale: float = 1.0,
+    alpha: float | None = None,
 ) -> None:
+    """A dot per subject in its colour and shape, `scale` times the marker's MARKER_AREA."""
     for marker in dict.fromkeys(markers):
         chosen = markers == marker
         ax.scatter(
@@ -172,8 +176,9 @@ def _dots(
             y[chosen],
             c=list(colors[chosen]),
             marker=marker,
-            s=MARKER_AREA.get(marker, DEFAULT_MARKER_AREA),
+            s=scale * MARKER_AREA.get(marker, DEFAULT_MARKER_AREA),
             linewidths=0,
+            alpha=alpha,
             zorder=3,
         )
 
@@ -228,6 +233,30 @@ def _numerical_panel(ax: Axes, frame: pd.DataFrame, column: str, y: str) -> None
         )  # fmt: skip
 
 
+def subject_styles(
+    frame: pd.DataFrame,
+    group_variable: str,
+    marker_variable: str | None,
+) -> tuple[pd.DataFrame, dict[str, str], dict[str, str]]:
+    """`frame` with each subject's dot colour `_color` (by `group_variable`) and shape
+    `_marker` (by `marker_variable`, where `frame` has it; else one shape), and the colour per
+    group level and shape per marker level (empty without a marker variable)."""
+    palette = group_palette(levels(frame[group_variable]))
+    frame = frame.assign(
+        _color=labels(frame[group_variable]).map(palette).fillna(MISSING_GROUP_COLOR),
+    )
+    shapes: dict[str, str] = {}
+    if marker_variable and marker_variable in frame.columns:
+        marker_levels = levels(frame[marker_variable])
+        shapes = {
+            level: MARKERS[i % len(MARKERS)] for i, level in enumerate(marker_levels)
+        }
+        frame["_marker"] = labels(frame[marker_variable]).map(shapes).fillna(MARKERS[0])
+    else:
+        frame["_marker"] = MARKERS[0]
+    return frame, palette, shapes
+
+
 def groups_panel_height(n_rows: int) -> float:
     """The height of a row of the groups figure: GROUPS_PANEL_H, or less where `n_rows` of them
     would make the figure taller than MAX_H, but at least MIN_GROUPS_PANEL_H."""
@@ -256,20 +285,7 @@ def plot_primary_groups(
     units, names = units or {}, names or {}
     components = [c for c in frame.columns if c[:1] == "c" and c[1:].isdigit()]
     variables = [*categorical, *numerical]
-    group_levels = levels(frame[group_variable])
-    palette = group_palette(group_levels)
-    frame = frame.assign(
-        _color=labels(frame[group_variable]).map(palette).fillna(MISSING_GROUP_COLOR),
-    )
-    shapes: dict[str, str] = {}
-    if marker_variable and marker_variable in frame.columns:
-        marker_levels = levels(frame[marker_variable])
-        shapes = {
-            level: MARKERS[i % len(MARKERS)] for i, level in enumerate(marker_levels)
-        }
-        frame["_marker"] = labels(frame[marker_variable]).map(shapes).fillna(MARKERS[0])
-    else:
-        frame["_marker"] = MARKERS[0]
+    frame, palette, shapes = subject_styles(frame, group_variable, marker_variable)
 
     rng = np.random.default_rng(0)
     panel_h = groups_panel_height(len(components))
@@ -440,6 +456,179 @@ def plot_component_correlations(pairs: pd.DataFrame) -> Figure | None:
     bar.set_label("Correlation", fontsize=8)
     bar.ax.tick_params(labelsize=7)
     fig.tight_layout()
+    return fig
+
+
+# A separate panel (05's figures/separate_panels/): one figure per test, for slides, a single
+# axes with larger text and dots than the page figures, in inches and points
+PANEL_SIZE = (4.6, 3.4)
+CATEGORY_PANEL_SIZE = (3.6, 3.4)  # the boxes of a categorical variable
+PANEL_LABEL_SIZE = 11.0
+PANEL_TICK_SIZE = 9.5
+PANEL_LEGEND_SIZE = 9.5
+PANEL_DOT_SCALE = 1.85  # times MARKER_AREA
+PANEL_DOT_ALPHA = 0.85
+CATEGORY_DOT_SCALE = 1.4  # opaque, over the boxes
+
+
+def _point_handles(palette: dict[str, str], shapes: dict[str, str]) -> list[Line2D]:
+    """Legend entries of the dots (`subject_styles`): a dot per group level in its colour, then
+    a grey shape per marker level."""
+    handles = [
+        Line2D([], [], marker="o", linestyle="", color=color, markersize=6, label=level)
+        for level, color in palette.items()
+    ]
+    handles += [
+        Line2D(
+            [],
+            [],
+            marker=marker,
+            linestyle="",
+            color="0.35",
+            markersize=6,
+            label=level,
+        )
+        for level, marker in shapes.items()
+    ]
+    return handles
+
+
+def _point_legend(ax: Axes, palette: dict[str, str], shapes: dict[str, str]) -> None:
+    """The dots' legend (`_point_handles`) at the right of `ax`."""
+    ax.legend(
+        handles=_point_handles(palette, shapes), loc="center left",
+        bbox_to_anchor=(1.02, 0.5), frameon=False, fontsize=PANEL_LEGEND_SIZE,
+        handlelength=0.8, handletextpad=0.3,
+    )  # fmt: skip
+
+
+def _adjusted_scatter(
+    points: pd.DataFrame,
+    label: str,
+    x_label: str,
+    y_label: str,
+    palette: dict[str, str],
+    shapes: dict[str, str],
+) -> Figure:
+    """A separate panel of `points`' adjusted `x` and `y` (residuals): a dot per subject in its
+    group's colour and shape (`palette`, `shapes`, in the legend at the right), their
+    least-squares line through the origin with its legend entry `label` in the axes, and
+    dashed zero lines. No title."""
+    x, y = points["x"].to_numpy(float), points["y"].to_numpy(float)
+    fig, ax = plt.subplots(figsize=PANEL_SIZE, layout="constrained")
+    _dots(
+        ax, x, y, points["_color"].to_numpy(), points["_marker"].to_numpy(),
+        PANEL_DOT_SCALE, PANEL_DOT_ALPHA,
+    )  # fmt: skip
+    span = np.array([x.min(), x.max()])
+    (line,) = ax.plot(
+        span, (x @ y / (x @ x)) * span, color="black", linewidth=1.5, zorder=4, label=label,
+    )  # fmt: skip
+    ax.axhline(0, color="0.6", linestyle="--", linewidth=0.7, zorder=0)
+    ax.axvline(0, color="0.6", linestyle="--", linewidth=0.7, zorder=0)
+    ax.set_xlabel(x_label, fontsize=PANEL_LABEL_SIZE)
+    ax.set_ylabel(y_label, fontsize=PANEL_LABEL_SIZE)
+    ax.tick_params(labelsize=PANEL_TICK_SIZE)
+    fit = ax.legend(
+        handles=[line], loc="best", frameon=True, framealpha=0.85, edgecolor="none",
+        fontsize=PANEL_LEGEND_SIZE, handlelength=1.4,
+    )  # fmt: skip
+    ax.add_artist(fit)
+    _point_legend(ax, palette, shapes)
+    return fig
+
+
+def _fit_label(row: pd.Series) -> str:
+    return f"$R = {row['partial_r']:.2f}$\n{p_perm_text(row['p_perm'])}"
+
+
+def plot_component_pair(
+    points: pd.DataFrame,
+    pair: pd.Series,
+    palette: dict[str, str],
+    shapes: dict[str, str],
+) -> Figure:
+    """The separate panel of a pair of components (`pair`, a row of
+    `plot_stats.components.component_correlations`): component a's coefficient against b's,
+    both adjusted for the pair's covariates (`points`: `plot_stats.data.pair_residuals` of
+    `subject_styles` rows), as `_adjusted_scatter`, the line's legend entry giving the partial
+    correlation $R$ and $p_{perm}$."""
+    a, b = int(pair["component_a"]), int(pair["component_b"])
+    return _adjusted_scatter(
+        points, _fit_label(pair), f"Component {a}, adjusted (a.u.)",
+        f"Component {b}, adjusted (a.u.)", palette, shapes,
+    )  # fmt: skip
+
+
+def plot_numerical_effect(
+    points: pd.DataFrame,
+    row: pd.Series,
+    palette: dict[str, str],
+    shapes: dict[str, str],
+    x_label: str,
+) -> Figure:
+    """The separate panel of a numerical variable's test (`row`, of a `gmri stats` table): the
+    row's component's coefficient against the variable (`x_label`), both adjusted for the
+    row's covariates (`points`: `plot_stats.data.term_residuals` of `subject_styles` rows), as
+    `plot_component_pair`."""
+    return _adjusted_scatter(
+        points, _fit_label(row), x_label,
+        f"Component {int(row['component'])}, adjusted (a.u.)", palette, shapes,
+    )  # fmt: skip
+
+
+def plot_categorical_effect(
+    points: pd.DataFrame,
+    row: pd.Series,
+    names: Sequence[str],
+    box_colors: dict[str, str] | None,
+    palette: dict[str, str],
+    shapes: dict[str, str],
+) -> Figure:
+    """The separate panel of a categorical variable's test (`row`, of a `gmri stats` table): a
+    box per level (`names`) of the row's component's coefficient without the covariates'
+    fitted effects (`points`: `plot_stats.data.adjusted_coefficients` of `subject_styles`
+    rows), as the boxes of `plot_primary_groups` (`box_colors` per level, else light grey), a
+    dot per subject in its group's colour and shape (in the legend at the right), and a
+    bracket from the first level to the last with the test's $p_{perm}$ (statannotations; one
+    test of all the levels). No title."""
+    term = str(row["term"])
+    fig, ax = plt.subplots(figsize=CATEGORY_PANEL_SIZE, layout="constrained")
+    level = labels(points[term])
+    position = level.map({name: i for i, name in enumerate(names)}).to_numpy(float)
+    y = points["y"].to_numpy(float)
+    _boxes(
+        ax,
+        [y[position == i] for i in range(len(names))],
+        [box_colors[n] if box_colors else CATEGORY_COLOR for n in names],
+        GROUP_FILL_ALPHA if box_colors else 1.0,
+    )
+    jitter = np.random.default_rng(0).uniform(-0.16, 0.16, len(y))
+    _dots(
+        ax, position + jitter, y, points["_color"].to_numpy(), points["_marker"].to_numpy(),
+        CATEGORY_DOT_SCALE,
+    )  # fmt: skip
+    ax.set_xticks(range(len(names)), names)
+    ax.set_xlim(-0.6, len(names) - 0.4)
+    ax.tick_params(axis="x", which="both", bottom=False, top=False)
+    ax.set_ylabel(
+        f"Component {int(row['component'])}, adjusted (a.u.)",
+        fontsize=PANEL_LABEL_SIZE,
+    )
+    ax.tick_params(labelsize=PANEL_TICK_SIZE)
+    annotator = Annotator(
+        ax, [(names[0], names[-1])], data=pd.DataFrame({"level": level, "y": y}), x="level",
+        y="y", order=list(names), plot="boxplot", verbose=False,
+    )  # fmt: skip
+    annotator.configure(
+        loc="inside",
+        line_width=1.0,
+        fontsize=PANEL_LEGEND_SIZE,
+        verbose=False,
+    )
+    annotator.set_custom_annotations([p_perm_text(row["p_perm"])])
+    annotator.annotate()
+    _point_legend(ax, palette, shapes)
     return fig
 
 

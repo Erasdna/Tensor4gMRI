@@ -1,5 +1,6 @@
 """The code/pipeline stages, run against a stub sbatch and a stub apptainer."""
 
+import json
 import os
 import re
 import resource
@@ -185,6 +186,7 @@ def test_failed_submission_stops_the_stage(project: Path) -> None:
     [
         ({"RUN_LOCALLY": "maybe"}, "Unknown RUN_LOCALLY"),
         ({"LOCAL_PROCS": "0"}, "LOCAL_PROCS"),
+        ({"SCALE": "maybe"}, "Unknown SCALE"),
     ],
 )
 def test_invalid_settings_stop_before_anything_runs(
@@ -535,6 +537,7 @@ def test_decompose_fits_each_group_without_the_other_subjects(project: Path) -> 
         assert " --restarts 50 --max-iter 5000 --tolerance 1e-7 " in line
         assert " --non-negative-modes 0,1,2 --store restarts " in line
         assert " --overwrite " in line
+        assert " --no-scale " not in line  # SCALE=yes: gmri divides each ROI by its SD
         parses_with_gmri(line)
     for command in ("run", "collect"):
         for line in gmri_lines(project, command):
@@ -662,9 +665,27 @@ def test_decompose_runs_here(project: Path) -> None:
     out = results(project) / "decompose/cp/rank_2_REF"
     model = load_decomposition(out / "cp_rank_2/model.h5")
     assert sorted(model.subjects) == REF
+    assert model.scale_std is not None  # SCALE=yes: each ROI divided by its SD
     excluded = pd.read_csv(out / "cp_rank_2/excluded_subjects.csv")
     assert sorted(excluded["subject"]) == INPH
     assert (out / "restarts/cp_rank_2/reproducibility.csv").is_file()
+
+
+def test_decompose_without_scaling_runs_here(project: Path) -> None:
+    with_data(project)
+    env = {
+        "RESTARTS": "3", "MAX_ITER": "500", "TOLERANCE": "1e-4", "LOCAL_PROCS": "2",
+        "SCALE": "no",
+    }  # fmt: skip
+    result = run_stage(project, "02_decompose.sh", "REF", "2", env=env, sbatch=False)
+    assert result.returncode == 0, result.stderr
+
+    fits = results(project) / "decompose/cp"
+    assert [path.name for path in fits.iterdir()] == ["rank_2_REF_no_scaling"]
+    model = fits / "rank_2_REF_no_scaling/cp_rank_2"
+    assert load_decomposition(model / "model.h5").scale_std is None
+    record = json.loads((model / "decompose.json").read_text())
+    assert record["options"]["tensor"]["scale"] is False
 
 
 def test_distributed_decompose_runs_here(project: Path) -> None:
@@ -825,6 +846,44 @@ def test_decompose_plots_each_fit_once_collected(
     assert " --dependency=afterany:3 " in sbatch[3]  # the collect job of REF
 
 
+def test_decompose_and_plots_without_scaling(
+    project: Path,
+    raw_data: tuple[Path, Path],
+) -> None:
+    with_reference(project, raw_data)
+    env = {"REFERENCE_SUBJECT": "PAT_000", "PLOT": "yes", "SCALE": "no"}
+    result = run_stage(project, "02_decompose.sh", "all", "3", env=env)
+    assert result.returncode == 0, result.stderr
+
+    out = results(project)
+    fit = f"{out}/decompose/cp/rank_3_all_no_scaling"
+    (plan,) = gmri_lines(project, "plan")
+    assert f" --output-dir {fit} " in plan and " --no-scale " in plan
+    parses_with_gmri(plan)
+    for command in ("run", "collect"):
+        (line,) = gmri_lines(project, command)
+        assert f" --output-dir {fit} " in line
+    (plot,) = plot_lines(project)
+    assert f" --model {fit}/cp_rank_3 " in plot
+    plots = f"{out}/plots/decomposition/cp/rank_3_all_no_scaling"
+    assert f" --output-dir {plots} " in plot
+    (table,) = table_lines(project)
+    assert f" --model {fit}/cp_rank_3 " in table
+    assert (
+        f" --output {plots}/figures/decomposition/cp_rank_3__components.tex " in table
+    )
+    assert job_names(project) == [
+        f"{stage}_rank3_all_no_scaling"
+        for stage in (
+            "decompose_plan",
+            "decompose_fit",
+            "decompose_collect",
+            "plot_decomposition",
+            "component_table",
+        )
+    ]
+
+
 def test_decompose_without_plots(project: Path, raw_data: tuple[Path, Path]) -> None:
     with_data(project)
     result = run_stage(project, "02_decompose.sh", "REF", "3", env={"PLOT": "no"})
@@ -891,6 +950,7 @@ def test_replicability_of_each_group(project: Path) -> None:
         assert " --restarts 100 --max-iter 5000 --tolerance 1e-7 " in line
         assert " --splits " not in line and " --restart-procs " not in line
         assert " --overwrite " not in line  # OVERWRITE=no by default
+        assert " --no-scale " not in line  # SCALE=yes by default
         parses_with_gmri(line)
     assert (
         " --stratify-by Stratum " in all_plan and " --exclude-subjects " not in all_plan
@@ -984,6 +1044,42 @@ def test_replicability_collect_only_needs_a_plan(project: Path) -> None:
     )
     assert result.returncode == 1
     assert f"{results(project)}/replicability/REF/plan.json" in result.stderr
+    assert logged(project) == []
+
+
+def test_replicability_without_scaling(project: Path) -> None:
+    with_data(project)
+    result = run_stage(project, "03_replicability.sh", "M", "2 3", env={"SCALE": "no"})
+    assert result.returncode == 0, result.stderr
+
+    out = results(project)
+    (plan,) = replicability_lines(project, "plan")
+    assert f" --output-dir {out}/replicability/M_no_scaling " in plan
+    assert " --no-scale " in plan
+    parses_with_gmri(plan)
+    (plot,) = [line for line in logged(project) if "plot_replicability.py" in line]
+    assert plot.endswith(
+        f"plot_replicability.py {out}/replicability/M_no_scaling/replicability.csv "
+        f"{out}/plots/replicability/M_no_scaling",
+    )
+    assert job_names(project) == [
+        "replicability_plan_M_no_scaling",
+        "replicability_fit_rank2_M_no_scaling",
+        "replicability_fit_rank3_M_no_scaling",
+        "replicability_collect_M_no_scaling",
+        "replicability_plot_M_no_scaling",
+    ]
+
+
+def test_replicability_collect_only_without_scaling_needs_its_plan(
+    project: Path,
+) -> None:
+    with_data(project)
+    with_plan(project, "M")  # of the scaled fits
+    env = {"COLLECT_ONLY": "yes", "SCALE": "no"}
+    result = run_stage(project, "03_replicability.sh", "M", env=env)
+    assert result.returncode == 1
+    assert f"{results(project)}/replicability/M_no_scaling/plan.json" in result.stderr
     assert logged(project) == []
 
 
@@ -1208,6 +1304,31 @@ def test_subject_stats_plots_only(project: Path) -> None:
     assert " --dependency" not in plot
 
 
+def test_subject_stats_without_scaling(project: Path) -> None:
+    with_data(project)
+    env = {
+        "SCALE": "no", "CLINICAL_NUMERICAL": "Height", "CLINICAL_CATEGORIES": "Body=Height",
+    }  # fmt: skip
+    result = run_stage(project, "05_subject_stats.sh", "all", "3", env=env)
+    assert result.returncode == 0, result.stderr
+
+    out = results(project)
+    model = f"{out}/decompose/cp/rank_3_all_no_scaling/cp_rank_3"
+    stats_dir = f"{out}/plots/decomposition/cp/rank_3_all_no_scaling"
+    (stats,) = stats_lines(project)
+    assert f" gmri stats --model {model} " in stats
+    assert f" --output-dir {stats_dir} " in stats
+    (components,) = component_lines(project)
+    assert f" --model {model} " in components
+    assert f" --output-dir {stats_dir} " in components
+    (plot,) = stats_plot_lines(project)
+    assert f" --model {model} " in plot and f" --stats-dir {stats_dir} " in plot
+    assert job_names(project) == [
+        f"{stage}_rank3_all_no_scaling"
+        for stage in ("subject_stats", "component_stats", "plot_subject_stats")
+    ]
+
+
 @pytest.mark.parametrize(
     ("env", "message"),
     [
@@ -1270,6 +1391,18 @@ def test_subject_stats_runs_here(project: Path) -> None:
     components = pd.read_csv(statistics / "cp_rank_2__subject_stats_components.csv")
     assert components[["component_a", "component_b"]].values.tolist() == [[1, 2]]
     assert (statistics / "cp_rank_2__subject_stats_components.png").is_file()
+    panels = statistics.parent / "figures/separate_panels"
+    stems = ["components_c1_c2"] + [
+        f"primary_{term}_c{k}" for term in ("Age", "Group", "Sex") for k in (1, 2)
+    ]
+    # Height and Weight are collinear with Group, Sex and Age in these 8 subjects: untested, no
+    # panel.
+    tested = clinical[clinical["p_perm"].notna()]
+    assert set(tested["term"]) == set(VOLUME_VARIABLES)
+    stems += [f"clinical_{t}_c{k}" for t, k in zip(tested["term"], tested["component"])]
+    assert sorted(p.name for p in panels.iterdir()) == sorted(
+        f"cp_rank_2__{stem}.{suffix}" for stem in stems for suffix in ("pdf", "png")
+    )
 
 
 def test_containers_may_open_as_many_files_as_allowed(project: Path) -> None:

@@ -11,6 +11,8 @@
 # ran out of time.
 # Writes replicability/<group>/replicability.csv and plots/replicability/<group>/
 # (fms_by_rank.{pdf,png}, fms_summary.csv).
+# SCALE=no (settings.sh): fit without dividing each ROI by its SD (--no-scale), into
+# replicability/<group>_no_scaling/ and plots/replicability/<group>_no_scaling/.
 # Requires: 00_find_files.sh (subject_info.csv), 01_preprocessing.sh (roi_signal.parquet).
 # Usage: bash code/pipeline/03_replicability.sh "<groups>" ["<ranks>"]
 #   groups: all REF iNPH M F
@@ -52,8 +54,8 @@ require_each COLLECT_ONLY "$COLLECT_ONLY" yes no
 require_data
 if [ "$COLLECT_ONLY" = "yes" ]; then
     for group in $1; do
-        if [ ! -f "$RESULTS_DIR/replicability/$group/plan.json" ]; then
-            echo "COLLECT_ONLY=yes: no $RESULTS_DIR/replicability/$group/plan.json;" \
+        if [ ! -f "$(replicability_dir "$group")/plan.json" ]; then
+            echo "COLLECT_ONLY=yes: no $(replicability_dir "$group")/plan.json;" \
                 "run 03_replicability.sh without it first" >&2
             exit 1
         fi
@@ -73,7 +75,7 @@ N_PROCS=$(local_procs "${N_PROCS:-$fit_cpus}")
 replicability() {
     local group=$1 stratify=$STRATIFY_BY out done_id plan_id i fit_id fit_ids=()
     if [ -z "$stratify" ]; then stratify=$(group_columns "$group" stratify); fi
-    out="$RESULTS_DIR/replicability/$group"
+    out=$(replicability_dir "$group")
     fit_flags replicability
     local input=(--input "$(signal_table)" --engine halfhalf --repeats "$REPEATS" --seed "$SEED"
         --n-procs "$N_PROCS" --subject-info "$SUBJECT_INFO" --stratify-by "$stratify"
@@ -108,7 +110,7 @@ replicability() {
     local plot_id
     plot_id=$(submit "$(job_name replicability_plot "$group")" --dependency="afterany:$done_id" \
         "${SMALL_JOB[@]}" -- python code/analysis/plot_replicability.py "$out/replicability.csv" \
-        "$RESULTS_DIR/plots/replicability/$group")
+        "$(replicability_plot_dir "$group")")
     echo "replicability $group: plot $plot_id"
 }
 

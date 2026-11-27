@@ -8,6 +8,12 @@
 # diagnosis or one sex. Each is its own fit, of the subjects in the group only.
 SUBJECT_GROUPS=(all REF iNPH M F)
 RANKS=${RANKS:-"2 3 4 5 6"}          # default ranks of 02-05 (each also takes them as an argument)
+# yes: the CP fits (02, 03) divide each ROI by its SD over all subjects and time points first
+# (gmri's default); no: they fit the signal as it is (--no-scale), and those fits and everything
+# drawn from them (02-05) go in folders of their own, named with _no_scaling after the group
+# (decompose/cp/rank_<r>_<group>_no_scaling/, replicability/<group>_no_scaling/, and the same
+# under plots/), as do their SLURM job names. Set it alike for 04 and 05 to find those fits.
+SCALE=${SCALE:-yes}
 # A subject's ROI with fewer voxels is removed (every time point), then any NaN value, then every
 # label some subject has no row of left: 01 writes the cleaned table that 02-04 read
 # (roi_signal_min<MIN_VOXELS>voxels.parquet). 0: no ROI is too small.

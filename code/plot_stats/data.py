@@ -200,6 +200,14 @@ def variable_texts(
     return units, labels
 
 
+def first_variable_texts(
+    sets: Sequence[Sequence[Variable]],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """`variable_texts` of the variables of `sets`, each unit and label as the first set that
+    gives one has it."""
+    return variable_texts([v for variables in reversed(sets) for v in variables])
+
+
 def check_categories(terms: Sequence[str], categories: dict[str, list[str]]) -> None:
     """Raise ValueError unless the categories name only `terms`, each at most once (terms in no
     category are left out of the figures)."""
@@ -493,3 +501,76 @@ def added_variables(
             )
     columns = ["term", "level", "component", "x", "y", "in_group"]
     return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns)
+
+
+def _covariates(row: pd.Series) -> list[str]:
+    """The covariates of a test's `row` (its "A + B" `covariates`)."""
+    text = row["covariates"] if pd.notna(row["covariates"]) else ""
+    return [c for c in str(text).split(" + ") if c]
+
+
+def _adjusted_pair(
+    frame: pd.DataFrame,
+    x: str,
+    y: str,
+    covariates: list[str],
+    categorical: Collection[str],
+) -> pd.DataFrame:
+    """The subjects of `frame` with `x` and every covariate, with `x` and `y` their columns
+    `x` and `y`, each adjusted for `covariates` (their residuals on them)."""
+    data = frame.dropna(subset=list(dict.fromkeys([x, *covariates])))
+    design = _design(data, covariates, categorical)
+    return data.assign(
+        x=_residuals(pd.to_numeric(data[x]).to_numpy(float), design),
+        y=_residuals(data[y].to_numpy(float), design),
+    )
+
+
+def pair_residuals(
+    frame: pd.DataFrame,
+    pair: pd.Series,
+    categorical: Collection[str],
+) -> pd.DataFrame:
+    """The subjects of `frame` (`subject_frame`) with every covariate of `pair` (a row of
+    `plot_stats.components.component_correlations`), with `x` and `y` the coefficients of its
+    components a and b, each adjusted for those covariates (their residuals, as
+    `added_variables`): their correlation is the pair's `partial_r`."""
+    a, b = int(pair["component_a"]), int(pair["component_b"])
+    return _adjusted_pair(frame, f"c{a}", f"c{b}", _covariates(pair), categorical)
+
+
+def term_residuals(
+    frame: pd.DataFrame,
+    row: pd.Series,
+    categorical: Collection[str],
+) -> pd.DataFrame:
+    """The subjects of `frame` (`subject_frame`) with the numerical term of `row` (a row of a
+    `gmri stats` table) and its covariates, with `x` the term and `y` the row's component's
+    coefficient, each adjusted for the covariates: their correlation is the row's
+    `partial_r`, the slope of `y` on `x` its `estimate`."""
+    component = int(row["component"])
+    return _adjusted_pair(
+        frame,
+        str(row["term"]),
+        f"c{component}",
+        _covariates(row),
+        categorical,
+    )
+
+
+def adjusted_coefficients(
+    frame: pd.DataFrame,
+    row: pd.Series,
+    categorical: Collection[str],
+) -> pd.DataFrame:
+    """The subjects of `frame` (`subject_frame`) with the categorical term of `row` (a row of
+    a `gmri stats` table) and its covariates, with `y` the row's component's coefficient
+    without the covariates' fitted effects (in the model with the term, centred): the
+    differences of its means between the term's levels are the tested estimates."""
+    term, covariates = str(row["term"]), _covariates(row)
+    data = frame.dropna(subset=[term, *covariates])
+    own = _design(data, [term], categorical)
+    others = _design(data, covariates, categorical)[:, 1:]
+    y = data[f"c{int(row['component'])}"].to_numpy(float)
+    beta = np.linalg.lstsq(np.column_stack([own, others]), y, rcond=None)[0]
+    return data.assign(y=y - (others - others.mean(0)) @ beta[own.shape[1] :])

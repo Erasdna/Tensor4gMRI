@@ -9,6 +9,8 @@
 # (settings.sh); DISTRIBUTE=no: one process, RESTART_PROCS restarts in parallel.
 # Rerun to resume (DISTRIBUTE=yes): restarts stored with the same settings are reused, those
 # fitted with other settings are refitted and overwritten; OVERWRITE=yes (default) refits all.
+# SCALE=no (settings.sh): fit without dividing each ROI by its SD (--no-scale), into
+# decompose/cp/rank_<r>_<group>_no_scaling/ (and its figures likewise).
 # Requires: 00_find_files.sh (subject_info.csv), 01_preprocessing.sh (roi_signal.parquet).
 # Usage: bash code/pipeline/02_decompose.sh "<groups>" ["<ranks>"]
 #   groups: all REF iNPH M F

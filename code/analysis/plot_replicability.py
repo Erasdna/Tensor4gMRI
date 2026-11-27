@@ -85,7 +85,7 @@ def plot_fms(fms: pd.DataFrame) -> plt.Figure:
         )
     ax.set_xticks(ranks)
     ax.set_xlabel("Rank")
-    ax.set_ylabel("FMS score")
+    ax.set_ylabel("Feature Match Similarity (FMS)")
     ax.set_ylim(top=1.02)
     ax.tick_params(axis="x", which="minor", bottom=False, top=False)
     fig.tight_layout()

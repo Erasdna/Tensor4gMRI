@@ -31,6 +31,7 @@ require_each() {
 }
 
 require_each RUN_LOCALLY "$RUN_LOCALLY" yes no
+require_each SCALE "$SCALE" yes no
 if ! [[ "$LOCAL_PROCS" =~ ^[1-9][0-9]*$ ]]; then
     echo "Invalid LOCAL_PROCS '$LOCAL_PROCS' (expected a positive integer)" >&2
     exit 1
@@ -85,9 +86,15 @@ _combine() {
     done
 }
 
-# Name of the <stage> job of <group> [<rank>]: <stage>[_rank<r>]_<group>.
+# Name of the <stage> job of <group> [<rank>]: <stage>[_rank<r>]_<group>, then fit_suffix.
 job_name() {
-    echo "$1${3:+_rank$3}_$2"
+    echo "$1${3:+_rank$3}_$2$(fit_suffix)"
+}
+
+# What follows the group in the folders of a fit and its figures: _no_scaling for SCALE=no
+# (settings.sh), else nothing.
+fit_suffix() {
+    if [ "$SCALE" = "no" ]; then echo "_no_scaling"; fi
 }
 
 # The per-label table that 02-04 read: gmri preprocess's, cleaned by 01_preprocessing.sh (small
@@ -96,9 +103,22 @@ signal_table() {
     echo "$RESULTS_DIR/preprocess/data/roi_signal_min${MIN_VOXELS}voxels.parquet"
 }
 
-# Output directory of the 03 fits of <group> <rank>; the model is <dir>/cp_rank_<rank>/.
+# Output directory of the 02 fits of <group> <rank>; the model is <dir>/cp_rank_<rank>/.
 model_dir() {
-    echo "$RESULTS_DIR/decompose/cp/rank_$2_$1"
+    echo "$RESULTS_DIR/decompose/cp/rank_$2_$1$(fit_suffix)"
+}
+
+# Plot folder of the fit of <group> <rank>: 04's figures and 05's statistics.
+plot_dir() {
+    echo "$RESULTS_DIR/plots/decomposition/cp/rank_$2_$1$(fit_suffix)"
+}
+
+# Output directory of the 03 replicability fits of <group>, and the folder of its figures.
+replicability_dir() {
+    echo "$RESULTS_DIR/replicability/$1$(fit_suffix)"
+}
+replicability_plot_dir() {
+    echo "$RESULTS_DIR/plots/replicability/$1$(fit_suffix)"
 }
 
 # Append <flag> to the array named <array> if <value> is "yes".
@@ -289,6 +309,7 @@ fit_flags() {
         --min-timepoints "$MIN_TIMEPOINTS" --max-invalid-fraction "$MAX_INVALID_FRACTION"
         --restarts "$RESTARTS" --max-iter "$MAX_ITER" --tolerance "$TOLERANCE"
         --non-negative-modes 0,1,2 --store restarts)
+    if [ "$SCALE" = "no" ]; then FIT_FLAGS+=(--no-scale); fi
     if [ "${1:-}" != "replicability" ]; then FIT_FLAGS+=(--restart-procs "$RESTART_PROCS"); fi
     add_optional FIT_FLAGS --exclude-subjects "$EXCLUDE_SUBJECTS"
 }
